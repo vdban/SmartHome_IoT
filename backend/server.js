@@ -4,11 +4,13 @@ const serviceAccount = require("./serviceAccountKey.json");
 const mqtt = require('mqtt');
 
 admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
+  credential: admin.credential.cert(serviceAccount),
+  databaseURL: "https://smarthome-iot-a2465-default-rtdb.firebaseio.com"
 });
 
 const db = admin.firestore();
-console.log("🚀 Firebase Admin đã sẵn sàng!");
+const rtdb = admin.database();
+console.log("🚀 Firebase Admin & Realtime Database đã sẵn sàng!");
 
 // --- CẤU HÌNH ADAFRUIT IO MQTT CENTRAL ---
 const AIO_USERNAME = process.env.AIO_USERNAME || "vuducbinhan08052005";
@@ -23,6 +25,61 @@ const mqttClient = mqtt.connect("mqtts://io.adafruit.com", {
 
 mqttClient.on('connect', () => {
   console.log("🟢 Đã kết nối tới Adafruit IO MQTT Broker thành công!");
+  // Đăng ký các feeds cảm biến và điều khiển thực tế từ ESP32 / Adafruit IO
+  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-temp`);
+  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-light`);
+  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-led`);
+});
+
+mqttClient.on('message', async (topic, message) => {
+  const payload = message.toString().trim();
+  console.log(`📩 Nhận tin nhắn từ MQTT [${topic}]: ${payload}`);
+
+  try {
+    const sensorRef = db.collection('sensor_data').doc('current');
+    
+    if (topic.endsWith('bbc-temp')) {
+      const value = parseInt(payload);
+      if (isNaN(value)) return;
+      await sensorRef.set({
+        temperature: value,
+        timestamp: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      console.log(`🌡️  Cập nhật nhiệt độ thực tế vào Firestore: ${value}°C`);
+    } else if (topic.endsWith('bbc-light')) {
+      const value = parseInt(payload);
+      if (isNaN(value)) return;
+      await sensorRef.set({
+        light: value,
+        timestamp: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      console.log(`💡 Cập nhật độ sáng thực tế vào Firestore: ${value}%`);
+    } else if (topic.endsWith('bbc-led')) {
+      const statusStr = payload === '1' ? 'on' : 'off';
+      
+      // Kiểm tra trạng thái gần nhất để tránh lặp vô hạn
+      const lastCmdSnap = await db.collection('light_commands')
+        .orderBy('timestamp', 'desc')
+        .limit(1)
+        .get();
+        
+      let lastStatus = null;
+      if (!lastCmdSnap.empty) {
+        lastStatus = lastCmdSnap.docs[0].data().status;
+      }
+      
+      if (lastStatus !== statusStr) {
+        await db.collection('light_commands').add({
+          status: statusStr,
+          timestamp: admin.firestore.FieldValue.serverTimestamp(),
+          note: "Synced from Adafruit IO"
+        });
+        console.log(`💡 Đồng bộ trạng thái Đèn từ Adafruit IO: ${statusStr.toUpperCase()}`);
+      }
+    }
+  } catch (err) {
+    console.error("❌ Lỗi khi lưu tin nhắn MQTT vào Firestore:", err);
+  }
 });
 
 mqttClient.on('error', (err) => {
@@ -85,7 +142,21 @@ db.collection('settings').doc('pomodoro').onSnapshot(doc => {
       console.log(`📡 [IoT POMODORO] Gửi tín hiệu mới: ${currentSignal}`);
       lastPomoSignal = currentSignal;
 
-      // Gửi tín hiệu tới Adafruit IO qua MQTT để Python nhận diện
+      // 1. Đồng bộ lên Firebase Realtime Database để ESP32 (IoT_Lab.cpp) nhận lệnh
+      try {
+        const rtdbRef = rtdb.ref('yolo_home/actuators');
+        if (currentSignal === 1 || currentSignal === 0) {
+          rtdbRef.update({ pomodoroCmd: "start" });
+          console.log("📤 [RTDB] Đã gửi pomodoroCmd: 'start'");
+        } else {
+          rtdbRef.update({ pomodoroCmd: "stop" });
+          console.log("📤 [RTDB] Đã gửi pomodoroCmd: 'stop'");
+        }
+      } catch (rtdbErr) {
+        console.error("❌ Lỗi ghi Realtime Database:", rtdbErr);
+      }
+
+      // 2. Gửi tín hiệu tới Adafruit IO qua MQTT để Python/IoT_Lab_ESP32 nhận diện
       let payload = "RESET";
       if (currentSignal === 1) {
         payload = `START:${data.duration || 25}`;
@@ -104,7 +175,7 @@ db.collection('settings').doc('pomodoro').onSnapshot(doc => {
   }
 }, err => console.error("Lỗi nghe Pomodoro:", err));
 
-// --- LẮNG NGHE LỆNH THIẾT BỊ (MANUAL) ---
+// --- LẮNG NGHE LỆNH THIẾT BỊ ---
 const listenToCommands = (collectionName, label) => {
   db.collection(collectionName)
     .orderBy('timestamp', 'desc')
@@ -113,10 +184,15 @@ const listenToCommands = (collectionName, label) => {
       snapshot.docChanges().forEach(change => {
         if (change.type === 'added') {
           const cmd = change.doc.data();
-          // Kiểm tra mode tương ứng (fanMode hoặc lightMode)
           const mode = collectionName.includes('fan') ? currentSettings.fanMode : currentSettings.lightMode;
-          if (mode === 'manual') {
-            console.log(`🌀 [${label} MANUAL] Thực thi: ${cmd.status.toUpperCase()}`);
+          
+          console.log(`🌀 [${label} COMMAND] Thực thi: ${cmd.status.toUpperCase()} (${cmd.note || 'Manual'})`);
+          
+          // Gửi lệnh xuống Adafruit IO MQTT để ESP32 nhận (cả tự động lẫn thủ công)
+          if (collectionName.includes('light')) {
+            const payload = cmd.status === 'on' ? '1' : '0';
+            mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-led`, payload);
+            console.log(`📤 [MQTT] Đã gửi lệnh Đèn: ${payload} tới feed bbc-led`);
           }
         }
       });
@@ -234,12 +310,12 @@ const runSystemLoop = async () => {
       sessionLogs.push(`✅ [SYSTEM] Nhiệt độ đã hạ dưới ngưỡng ${dynamicThreshold}°C`);
     }
 
-    // 4. CẬP NHẬT SENSOR DATA 
+    // 4. CẬP NHẬT SENSOR DATA (Sử dụng merge để giữ lại trường light do ESP32 cập nhật)
     await db.collection('sensor_data').doc('current').set({
       temperature: temp,
       humidity: hum,
       timestamp: admin.firestore.FieldValue.serverTimestamp()
-    });
+    }, { merge: true });
 
     // 5. LOGIC AUTO FAN 
     if (currentSettings.fanMode === 'auto') {
@@ -255,7 +331,9 @@ const runSystemLoop = async () => {
         lastAutoFanStatus = newStatus;
         sessionLogs.push(`🌀 [AUTO] Quạt ${newStatus.toUpperCase()} do ngưỡng ${dynamicThreshold}°C`);
       }
-      // 6. LOGIC AUTO LIGHT (Bổ sung vào vòng lặp)
+    }
+
+    // 6. LOGIC AUTO LIGHT (Bổ sung vào vòng lặp)
     if (currentSettings.lightMode === 'auto' && currentSettings.lightSchedule) {
       const { on, off } = currentSettings.lightSchedule;
       const shouldLightOn = checkSchedule(currentTimeStr, on, off);
@@ -271,7 +349,6 @@ const runSystemLoop = async () => {
         lastAutoLightStatus = newStatus;
         sessionLogs.push(`💡 [AUTO LIGHT] Giờ: ${currentTimeStr} -> Chuyển đèn: ${newStatus.toUpperCase()}`);
       }
-    }
     }
     
     // --- HIỂN THỊ TERMINAL ---

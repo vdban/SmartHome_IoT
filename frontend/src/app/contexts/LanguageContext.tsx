@@ -69,6 +69,18 @@ const translations: Translations = {
   'pomodoro.start': { en: 'Start Session', vi: 'Bắt đầu' },
   'pomodoro.pause': { en: 'Pause Session', vi: 'Tạm dừng' },
   'pomodoro.reset': { en: 'Reset Timer', vi: 'Đặt lại' },
+  'pomodoro.settings': { en: 'Settings', vi: 'Cấu hình' },
+  'pomodoro.presets': { en: 'Timer Presets', vi: 'Chế độ Hẹn giờ nhanh' },
+  'pomodoro.todayAchievements': { en: "Today's Achievements", vi: 'Thành tích hôm nay' },
+  'pomodoro.sessions': { en: 'sessions', vi: 'phiên' },
+  'pomodoro.minutes': { en: 'minutes', vi: 'phút' },
+  'pomodoro.deviceStatus': { en: 'Device Status', vi: 'Trạng thái thiết bị' },
+  'pomodoro.ledGreen': { en: '💡 LED: GREEN (BREAK)', vi: '💡 LED: XANH LÁ (NGHỈ)' },
+  'pomodoro.ledRed': { en: '🔴 LED: RED (FOCUS)', vi: '🔴 LED: ĐỎ (TẬP TRUNG)' },
+  'pomodoro.awaitingCommand': { en: '💤 Awaiting command...', vi: '💤 Đang chờ lệnh...' },
+  'pomodoro.progressGoal': { en: 'Progress toward goal', vi: 'Tiến trình mục tiêu' },
+  'pomodoro.goalSessions': { en: 'SESSIONS', vi: 'PHIÊN' },
+  'pomodoro.goalReached': { en: '★ GOAL REACHED! ★', vi: '★ ĐẠT MỤC TIÊU! ★' },
   
   // Security
   'security.title': { en: 'Security', vi: 'Bảo mật' },
@@ -116,6 +128,11 @@ const translations: Translations = {
   'common.iotControl': { en: 'IoT Control Panel', vi: 'Bảng điều khiển IoT' },
   'common.version': { en: 'Smart Home v1.0', vi: 'Nhà thông minh v1.0' },
   'common.copyright': { en: '© 2026 IoT Dashboard', vi: '© 2026 Bảng điều khiển IoT' },
+
+  // Login
+  'login.subtitle': { en: 'Please sign in to access your IoT Dashboard & Controls', vi: 'Vui lòng đăng nhập để bắt đầu điều khiển và giám sát ngôi nhà' },
+  'login.google': { en: 'Continue with Google', vi: 'Đăng nhập bằng Google' },
+  'login.github': { en: 'GitHub (Coming Soon)', vi: 'Đăng nhập bằng GitHub (Sắp ra mắt)' },
 };
 
 type LanguageContextType = {
@@ -127,7 +144,15 @@ type LanguageContextType = {
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguageState] = useState<Language>(() => {
+    const savedLang = localStorage.getItem('language');
+    return (savedLang === 'en' || savedLang === 'vi') ? savedLang : 'en';
+  });
+
+  const setLanguage = (lang: Language) => {
+    setLanguageState(lang);
+    localStorage.setItem('language', lang);
+  };
 
   const t = (key: string): string => {
     return translations[key]?.[language] || key;

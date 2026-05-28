@@ -13,7 +13,7 @@ export function DevicesControl() {
   const { t } = useLanguage();
   
   // SỬ DỤNG HOOK DÙNG CHUNG (Lấy trạng thái thực tế từ Firebase)
-  const { lightOn, fanOn, handleDeviceControl } = useSmartHome();
+  const { lightOn, fanOn, sensorData, handleDeviceControl } = useSmartHome();
 
   // State local cho chế độ (Sẽ được đồng bộ với collection 'settings')
   const [lightMode, setLightMode] = useState<'manual' | 'auto'>('manual');
@@ -62,7 +62,13 @@ export function DevicesControl() {
                 </div>
                 <div>
                   <div className="text-lg">{t('devices.livingRoom')}</div>
-                  <p className="text-sm text-muted-foreground">{lightOn ? t('home.on') : t('home.off')}</p>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <p className="text-sm font-medium text-muted-foreground">{lightOn ? t('home.on') : t('home.off')}</p>
+                    <span className="text-xs text-muted-foreground/40">•</span>
+                    <p className="text-xs font-semibold text-[#FACC15]/90 flex items-center gap-1 bg-[#FACC15]/10 px-2 py-0.5 rounded-full border border-[#FACC15]/20">
+                      💡 {sensorData.light}%
+                    </p>
+                  </div>
                 </div>
               </div>
               {/* Vô hiệu hóa nút bấm nếu đang ở chế độ Tự động */}

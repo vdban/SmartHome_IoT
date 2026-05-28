@@ -1,11 +1,29 @@
 import { Outlet, NavLink } from 'react-router';
-import { Home, Smartphone, Clock, Shield, Bell, Sun, Moon, Languages } from 'lucide-react';
+import { Home, Smartphone, Clock, Shield, Bell, Sun, Moon, Languages, LogOut } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
+import { LoginScreen } from '../contexts/LoginScreen';
 
 export function Layout() {
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
+  const { user, loading, logout } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0B0F19] text-white flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#38BDF8]"></div>
+          <p className="text-sm font-semibold tracking-wider text-muted-foreground uppercase animate-pulse">Loading Smart Home...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
 
   const navItems = [
     { path: '/', icon: Home, label: t('nav.home') },
@@ -68,11 +86,22 @@ export function Layout() {
             {/* Language Toggle */}
             <button
               onClick={() => setLanguage(language === 'en' ? 'vi' : 'en')}
-              className="flex items-center gap-3 w-full px-4 py-3 rounded-xl bg-accent hover:bg-accent/80 transition-colors"
+              className="flex items-center gap-3 w-full px-4 py-3 rounded-xl bg-accent hover:bg-accent/80 transition-colors cursor-pointer"
             >
               <Languages className="w-5 h-5 text-[#38BDF8]" />
               <span className="text-sm">
                 {language === 'en' ? 'Tiếng Việt' : 'English'}
+              </span>
+            </button>
+
+            {/* Log Out */}
+            <button
+              onClick={logout}
+              className="flex items-center gap-3 w-full px-4 py-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-500 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-5 h-5" />
+              <span className="text-sm font-semibold">
+                {language === 'en' ? 'Log Out' : 'Đăng xuất'}
               </span>
             </button>
           </div>

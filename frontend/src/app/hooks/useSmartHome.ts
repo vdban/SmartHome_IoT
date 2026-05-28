@@ -6,7 +6,7 @@ import {
 } from "firebase/firestore";
 
 export function useSmartHome() {
-  const [sensorData, setSensorData] = useState({ temperature: 0, humidity: 0 });
+  const [sensorData, setSensorData] = useState({ temperature: 0, humidity: 0, light: 0 });
   const [lightOn, setLightOn] = useState(false);
   const [fanOn, setFanOn] = useState(false);
   const [doorOpen, setDoorOpen] = useState(false);
@@ -23,7 +23,8 @@ export function useSmartHome() {
         const data = snapshot.data();
         setSensorData({ 
           temperature: data.temperature || 0, 
-          humidity: data.humidity || 0 
+          humidity: data.humidity || 0,
+          light: data.light || 0
         });
       }
     });

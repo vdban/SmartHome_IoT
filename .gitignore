@@ -20,3 +20,8 @@ Thumbs.db
 
 # Firebase cache
 .firebase/
+
+# Secrets and API Keys
+secrets.h
+**/secrets.h
+
