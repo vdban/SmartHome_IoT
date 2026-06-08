@@ -115,6 +115,18 @@ export function useSmartHome() {
     }
   };
 
+  const handleMeasureTemp = async () => {
+    try {
+      await addDoc(collection(db, 'sensor_commands'), {
+        command: 'measure_now',
+        timestamp: serverTimestamp()
+      });
+      console.log('📡 [LOG] Sent measure_now to sensor_commands');
+    } catch (error) {
+      console.error('Lỗi yêu cầu đo nhiệt độ:', error);
+    }
+  };
+
   return {
     sensorData,
     lightOn,
@@ -123,6 +135,7 @@ export function useSmartHome() {
     doorLogs,      // <--- Trả về cho Security
     todayOpens,    // <--- Trả về cho Security
     lastActivity,  // <--- Trả về cho Security
-    handleDeviceControl
+    handleDeviceControl,
+    handleMeasureTemp
   };
 }

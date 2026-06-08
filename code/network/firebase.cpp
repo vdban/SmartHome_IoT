@@ -1,14 +1,14 @@
 #include "firebase.h"
-#include "sensors.h"
-#include "actuators.h"
-#include "phone_dock.h"
-#include "pomodoro.h"
+#include "../sensors/sensors.h"
+#include "../actuators/actuators.h"
+#include "../phone_dock/phone_dock.h"
+#include "../pomodoro/pomodoro.h"
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Arduino.h>
 
-#include "secrets.h"
+#include "../secrets.h"
 
 // Credentials 
 const char* FIREBASE_API_KEY = SECRET_FIREBASE_API_KEY;

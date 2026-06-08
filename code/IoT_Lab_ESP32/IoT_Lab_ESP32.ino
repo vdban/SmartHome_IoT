@@ -16,12 +16,44 @@
 #include <Wire.h>
 
 // Nhúng Class Pomodoro C++ dùng chung
-#include "pomodoro.h"
+#include "../pomodoro/pomodoro.h"
+#include "../pomodoro/pomodoro.cpp"
 
 // Định nghĩa chân đọc cảm biến ánh sáng LDR
-#define PIN_LDR 1
+#define PIN_LDR 1 
+
 // Định nghĩa chân điều khiển Đèn LED Xanh lá (Kết nối chân D10 / GPIO 21)
 #define PIN_GREEN_LED 21
+
+// --- CẤU HÌNH CẢM BIẾN NHIỆT ĐỘ DHT11 ---
+#include <DHT.h>
+// Lỗ cắm số 5 trên dãy Header của Yolo UNO chính là GPIO 8
+#define PIN_DHT 8
+#define DHTTYPE DHT11
+DHT dht(PIN_DHT, DHTTYPE);
+
+// --- CẤU HÌNH QUẠT (STEPPER & SERVO) ---
+#include <Stepper.h>
+const int stepsPerRevolution = 2048;
+// Chân IN1(D6=9), IN3(D8=17), IN2(D7=10), IN4(D9=18)
+Stepper myStepper(stepsPerRevolution, 9, 17, 10, 18);
+
+const int servoPin = 5; // D2 = GPIO5
+const int servoChannel = 2;
+int servoAngle = 90;
+int servoDir = 1;
+unsigned long lastServoUpdate = 0;
+bool isFanOn = false;
+
+void setServoAngle(int angle) {
+  int dutyCycle = map(angle, 0, 180, 410, 2048);
+  ledcWrite(servoPin, dutyCycle);
+}
+
+void setupServo() {
+  ledcAttach(servoPin, 50, 14); // 50 Hz, 14-bit resolution (ESP32 Core 3.x)
+  setServoAngle(90);
+}
 
 // =========================================================================
 // CẤU HÌNH PHƯƠNG THỨC HOẠT ĐỘNG
@@ -49,10 +81,16 @@ void lcdInit() {
   lcd.print("  Initializing  ");
 }
 
-void lcdShowPomodoro(int minLeft, int secLeft, bool isWork) {
+void lcdShowPomodoro(int minLeft, int secLeft, const String& state) {
   lcd.clear();
   lcd.setCursor(0, 0);
-  lcd.print(isWork ? "  FOCUS TIME   " : "  BREAK TIME   ");
+  if (state == "FOCUS") {
+    lcd.print("  FOCUS TIME   ");
+  } else if (state == "BREAK") {
+    lcd.print("  BREAK TIME   ");
+  } else {
+    lcd.print("    STANDBY    ");
+  }
   lcd.setCursor(0, 1);
   char buf[17];
   snprintf(buf, sizeof(buf), "     %02d:%02d     ", minLeft, secLeft);
@@ -84,12 +122,21 @@ Adafruit_MQTT_Subscribe pomoControlSub =
 // Nhận lệnh bật/tắt đèn từ Dashboard: bbc-led
 Adafruit_MQTT_Subscribe lightSub =
     Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-led");
+// Nhận lệnh yêu cầu đo nhiệt độ ngay lập tức: bbc-temp-req
+Adafruit_MQTT_Subscribe tempReqSub =
+    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-temp-req");
+// Nhận lệnh bật/tắt quạt từ Dashboard: bbc-fan
+Adafruit_MQTT_Subscribe fanSub =
+    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-fan");
 // 2. Gửi trạng thái đếm ngược lên Dashboard: pomodoro-status
 Adafruit_MQTT_Publish pomoStatusPub =
     Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/pomodoro-status");
-// 3. Gửi nhiệt độ ngẫu nhiên giả lập từ IoT_Lab: bbc-temp
+// 3. Gửi nhiệt độ thực tế từ DHT11: bbc-temp
 Adafruit_MQTT_Publish tempPub =
     Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-temp");
+// Gửi độ ẩm thực tế từ DHT11: bbc-humi
+Adafruit_MQTT_Publish humPub =
+    Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-humi");
 // 4. Gửi cường độ ánh sáng từ cảm biến LDR: bbc-light
 Adafruit_MQTT_Publish lightPub =
     Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-light");
@@ -123,7 +170,7 @@ void hardwareControl(const String &state, const String &timeStr) {
     mins = timeStr.substring(0, colonIdx).toInt();
     secs = timeStr.substring(colonIdx + 1).toInt();
   }
-  lcdShowPomodoro(mins, secs, (state == "FOCUS"));
+  lcdShowPomodoro(mins, secs, state);
 }
 
 void setup() {
@@ -133,6 +180,13 @@ void setup() {
   // Cấu hình chân Đèn LED Xanh lá làm Output
   pinMode(PIN_GREEN_LED, OUTPUT);
   digitalWrite(PIN_GREEN_LED, LOW);
+
+  // Khởi động cảm biến DHT11
+  dht.begin();
+
+  // Khởi tạo Quạt
+  myStepper.setSpeed(15);
+  setupServo();
 
   // 1. Khởi tạo LCD 1602
   lcdInit();
@@ -153,6 +207,8 @@ void setup() {
   // 3. Subscribe vào các feed điều khiển
   mqtt.subscribe(&pomoControlSub);
   mqtt.subscribe(&lightSub);
+  mqtt.subscribe(&tempReqSub);
+  mqtt.subscribe(&fanSub);
 #else
   Serial.println("CHẾ ĐỘ OFFLINE: Đã bỏ qua kết nối Wi-Fi & MQTT!");
 #endif
@@ -191,6 +247,30 @@ void loop() {
         digitalWrite(PIN_GREEN_LED, LOW);
         Serial.println("💡 TAT DEN XANH LA");
       }
+    } else if (subscription == &tempReqSub) {
+      Serial.println("--> Nhận lệnh Yêu cầu đo nhiệt độ/độ ẩm ngay lập tức!");
+      float t = dht.readTemperature();
+      float h = dht.readHumidity();
+      if (!isnan(t) && !isnan(h)) {
+        int tempVal = (int)t;
+        int humVal = (int)h;
+        Serial.printf("Cập nhật tức thời - Nhiệt độ: %d°C | Độ ẩm: %d%%\n", tempVal, humVal);
+        tempPub.publish((int32_t)tempVal);
+        humPub.publish((int32_t)humVal);
+      } else {
+        Serial.println("Lỗi: Không đọc được dữ liệu từ DHT11!");
+      }
+    } else if (subscription == &fanSub) {
+      String payload = (char *)fanSub.lastread;
+      payload.trim();
+      Serial.println("--> Nhận lệnh Quạt từ Adafruit IO: " + payload);
+      if (payload == "1") {
+        isFanOn = true;
+        Serial.println("🌀 BAT QUAT");
+      } else if (payload == "0") {
+        isFanOn = false;
+        Serial.println("🌀 TAT QUAT");
+      }
     }
   }
 #endif
@@ -198,13 +278,37 @@ void loop() {
   // 2. Chạy đếm giờ Pomodoro liên tục
   pomodoroTimer.update();
 
+  // 2.1 Cập nhật Quạt liên tục nếu đang bật
+  if (isFanOn) {
+    myStepper.step(10);
+    unsigned long currentMillis = millis();
+    if (currentMillis - lastServoUpdate >= 20) {
+      lastServoUpdate = currentMillis;
+      servoAngle += servoDir;
+      if (servoAngle >= 150) {
+        servoDir = -1;
+      } else if (servoAngle <= 30) {
+        servoDir = 1;
+      }
+      setServoAngle(servoAngle);
+    }
+  }
+
 #ifdef USE_WIFI_AND_MQTT
-  // 3. Đẩy nhiệt độ ngẫu nhiên giả lập lên MQTT mỗi 30 giây (non-blocking)
+  // 3. Đẩy nhiệt độ và độ ẩm từ DHT11 lên MQTT mỗi 30 giây (non-blocking)
   unsigned long currentMillis = millis();
   if (currentMillis - lastTempUpdate >= 30000) {
-    int tempVal = random(20, 40); // Random trong khoảng 20 - 40 độ C
-    Serial.printf("Cập nhật bbc-temp: %d\n", tempVal);
-    tempPub.publish((int32_t)tempVal);
+    float t = dht.readTemperature();
+    float h = dht.readHumidity();
+    if (!isnan(t) && !isnan(h)) {
+      int tempVal = (int)t; // Làm tròn để gửi lên Dashboard
+      int humVal = (int)h;
+      Serial.printf("Cập nhật định kỳ - Nhiệt độ: %d°C | Độ ẩm: %d%%\n", tempVal, humVal);
+      tempPub.publish((int32_t)tempVal);
+      humPub.publish((int32_t)humVal);
+    } else {
+      Serial.println("Lỗi: Không đọc được dữ liệu từ DHT11!");
+    }
     lastTempUpdate = currentMillis;
   }
 

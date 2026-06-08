@@ -1,7 +1,7 @@
 #include "phone_dock.h"
-#include "actuators.h"
-#include "sensors.h"
-#include "pomodoro.h"
+#include "../actuators/actuators.h"
+#include "../sensors/sensors.h"
+#include "../pomodoro/pomodoro.h"
 #include <Arduino.h>
 
 // UC9: During Pomodoro WORK phase, warn user if the phone/device is removed

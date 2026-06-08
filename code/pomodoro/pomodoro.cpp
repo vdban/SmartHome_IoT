@@ -213,17 +213,24 @@ void PomodoroTimer::update() {
     else {
         int mins = timeLeft / 60;
         int secs = timeLeft % 60;
+        
         char timeStr[6];
         snprintf(timeStr, sizeof(timeStr), "%02d:%02d", mins, secs);
 
-        // Gửi tín hiệu cập nhật phần cứng
-        if (_hardwareCallback) {
-            String stateStr = "";
-            if (_currentState == STATE_FOCUS) stateStr = "FOCUS";
-            else if (_currentState == STATE_SHORT_BREAK) stateStr = "SHORT_BREAK";
-            else if (_currentState == STATE_LONG_BREAK) stateStr = "LONG_BREAK";
-            
-            _hardwareCallback(stateStr, String(timeStr));
+        // Thêm biến static để tránh spam gửi tín hiệu ra LCD liên tục gây lỗi hiển thị
+        static int lastSecs = -1;
+        if (secs != lastSecs) {
+            lastSecs = secs;
+
+            // Gửi tín hiệu cập nhật phần cứng
+            if (_hardwareCallback) {
+                String stateStr = "";
+                if (_currentState == STATE_FOCUS) stateStr = "FOCUS";
+                else if (_currentState == STATE_SHORT_BREAK) stateStr = "SHORT_BREAK";
+                else if (_currentState == STATE_LONG_BREAK) stateStr = "LONG_BREAK";
+                
+                _hardwareCallback(stateStr, String(timeStr));
+            }
         }
 
         // Đồng bộ dữ liệu lên Dashboard mỗi 5 giây

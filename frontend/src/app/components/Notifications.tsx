@@ -108,9 +108,6 @@ export function Notifications() {
 
         {/* Cột phải*/}
         <div className="lg:col-span-2 flex flex-col min-h-0">
-          <h2 className="font-bold text-muted-foreground px-2 mb-4 shrink-0">
-            {t('notifications.recentAlerts')}
-          </h2>
           
           <div className="flex-1 overflow-y-auto pr-2 space-y-3 custom-scrollbar max-h-[calc(100vh-300px)]">
             <AnimatePresence mode='popLayout'>

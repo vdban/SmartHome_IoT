@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include "sensors.h"
+#include "../sensors/sensors.h"
 
 enum LightMode {
     LIGHT_MODE_MANUAL = 0,

@@ -1,13 +1,11 @@
 import { Outlet, NavLink } from 'react-router';
-import { Home, Smartphone, Clock, Shield, Bell, Sun, Moon, Languages, LogOut } from 'lucide-react';
+import { Home, Smartphone, Clock, Bell, Settings as SettingsIcon, LogOut } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { LoginScreen } from '../contexts/LoginScreen';
 
 export function Layout() {
-  const { language, setLanguage, t } = useLanguage();
-  const { theme, toggleTheme } = useTheme();
+  const { language, t } = useLanguage();
   const { user, loading, logout } = useAuth();
 
   if (loading) {
@@ -27,10 +25,10 @@ export function Layout() {
 
   const navItems = [
     { path: '/', icon: Home, label: t('nav.home') },
-    { path: '/devices', icon: Smartphone, label: t('nav.devices') },
+    { path: '/devices', icon: Smartphone, label: language === 'vi' ? 'Điều khiển' : 'Controls' },
     { path: '/pomodoro', icon: Clock, label: t('nav.pomodoro') },
-    { path: '/security', icon: Shield, label: t('nav.security') },
     { path: '/notifications', icon: Bell, label: t('nav.notifications') },
+    { path: '/settings', icon: SettingsIcon, label: language === 'vi' ? 'Cài đặt' : 'Settings' },
   ];
 
   return (
@@ -39,7 +37,7 @@ export function Layout() {
       <aside className="w-64 bg-card border-r border-border flex flex-col">
         {/* Logo/Header */}
         <div className="p-6 border-b border-border">
-          <h1 className="text-2xl">{t('common.smartHome')}</h1>
+          <h1 className="text-2xl font-bold bg-gradient-to-r from-[#38BDF8] to-indigo-500 bg-clip-text text-transparent">Smart Home</h1>
           <p className="text-sm text-muted-foreground mt-1">{t('common.iotControl')}</p>
         </div>
 
@@ -64,36 +62,9 @@ export function Layout() {
           ))}
         </nav>
 
-        {/* Settings & Footer */}
+        {/* Footer */}
         <div className="p-4 border-t border-border space-y-4">
-          {/* Theme & Language Controls */}
           <div className="space-y-3">
-            {/* Theme Toggle */}
-            <button
-              onClick={toggleTheme}
-              className="flex items-center gap-3 w-full px-4 py-3 rounded-xl bg-accent hover:bg-accent/80 transition-colors"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-5 h-5 text-[#FACC15]" />
-              ) : (
-                <Moon className="w-5 h-5 text-[#38BDF8]" />
-              )}
-              <span className="text-sm">
-                {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-              </span>
-            </button>
-
-            {/* Language Toggle */}
-            <button
-              onClick={() => setLanguage(language === 'en' ? 'vi' : 'en')}
-              className="flex items-center gap-3 w-full px-4 py-3 rounded-xl bg-accent hover:bg-accent/80 transition-colors cursor-pointer"
-            >
-              <Languages className="w-5 h-5 text-[#38BDF8]" />
-              <span className="text-sm">
-                {language === 'en' ? 'Tiếng Việt' : 'English'}
-              </span>
-            </button>
-
             {/* Log Out */}
             <button
               onClick={logout}
@@ -106,7 +77,7 @@ export function Layout() {
             </button>
           </div>
 
-          <div className="text-xs text-muted-foreground pt-3 border-t border-border">
+          <div className="text-xs text-center text-muted-foreground pt-3 border-t border-border">
             <p>{t('common.version')}</p>
             <p className="mt-1">{t('common.copyright')}</p>
           </div>

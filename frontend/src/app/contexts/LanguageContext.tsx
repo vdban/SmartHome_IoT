@@ -52,6 +52,10 @@ const translations: Translations = {
   'devices.autoMode': { en: 'Auto mode: 23:00 – 06:00', vi: 'Chế độ tự động: 23:00 – 06:00' },
   'devices.tempThreshold': { en: 'Temperature Threshold', vi: 'Ngưỡng nhiệt độ' },
   'devices.fanAutoDesc': { en: 'Fan will turn on automatically when temperature exceeds', vi: 'Quạt sẽ tự động bật khi nhiệt độ vượt quá' },
+  'devices.onTime': { en: 'Turn on at', vi: 'Bật lúc' },
+  'devices.offTime': { en: 'Turn off at', vi: 'Tắt lúc' },
+  'devices.onBadge': { en: 'ON', vi: 'BẬT' },
+  'devices.offBadge': { en: 'OFF', vi: 'TẮT' },
   
   // Pomodoro
   'pomodoro.title': { en: 'Pomodoro Timer', vi: 'Hẹn giờ Pomodoro' },
@@ -96,7 +100,10 @@ const translations: Translations = {
   'security.recentEvent': { en: 'Most recent event', vi: 'Sự kiện gần nhất' },
   'security.activityLog': { en: 'Activity Log', vi: 'Nhật ký hoạt động' },
   'security.doorOpened': { en: 'Door opened', vi: 'Cửa đã mở' },
-  // 'security.doorClosed': { en: 'Door closed', vi: 'Cửa đã đóng' },
+  'security.doorClosedEvent': { en: 'Door closed', vi: 'Cửa đã đóng' },
+  'security.breach': { en: 'Breach', vi: 'Cảnh báo' },
+  'security.secured': { en: 'Secured', vi: 'An toàn' },
+  'security.noActivity': { en: 'No activity recorded.', vi: 'Chưa có hoạt động nào được ghi nhận.' },
   
   // Notifications
   'notifications.title': { en: 'Notifications', vi: 'Thông báo' },
@@ -131,8 +138,21 @@ const translations: Translations = {
 
   // Login
   'login.subtitle': { en: 'Please sign in to access your IoT Dashboard & Controls', vi: 'Vui lòng đăng nhập để bắt đầu điều khiển và giám sát ngôi nhà' },
+  'login.createAccount': { en: 'Create a new account', vi: 'Tạo tài khoản mới' },
+  'login.emailPlaceholder': { en: 'Email address', vi: 'Địa chỉ Email' },
+  'login.passwordPlaceholder': { en: 'Password', vi: 'Mật khẩu' },
+  'login.confirmPasswordPlaceholder': { en: 'Confirm Password', vi: 'Xác nhận lại mật khẩu' },
+  'login.passwordMismatch': { en: 'Passwords do not match', vi: 'Mật khẩu không khớp' },
+  'login.registerSuccess': { en: 'Registration successful! Please login.', vi: 'Đăng ký thành công! Vui lòng đăng nhập.' },
+  'login.loginBtn': { en: 'Login', vi: 'Đăng nhập' },
+  'login.registerBtn': { en: 'Register', vi: 'Đăng ký' },
+  'login.alreadyHaveAccount': { en: 'Already have an account? ', vi: 'Đã có tài khoản? ' },
+  'login.dontHaveAccount': { en: "Don't have an account? ", vi: 'Chưa có tài khoản? ' },
+  'login.loginHere': { en: 'Login here', vi: 'Đăng nhập tại đây' },
+  'login.registerNow': { en: 'Register now', vi: 'Đăng ký ngay' },
+  'login.orLoginWith': { en: 'OR LOGIN WITH', vi: 'HOẶC ĐĂNG NHẬP VỚI' },
   'login.google': { en: 'Continue with Google', vi: 'Đăng nhập bằng Google' },
-  'login.github': { en: 'GitHub (Coming Soon)', vi: 'Đăng nhập bằng GitHub (Sắp ra mắt)' },
+  'login.github': { en: 'Continue with GitHub', vi: 'Đăng nhập bằng GitHub' },
 };
 
 type LanguageContextType = {

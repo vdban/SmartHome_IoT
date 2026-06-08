@@ -1,5 +1,5 @@
 #include "lcd.h"
-#include "sensors.h"
+#include "../sensors/sensors.h"
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <math.h>
@@ -7,14 +7,14 @@
 static LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 void lcdInit() {
-    Wire.begin(SDA_PIN, SCL_PIN);
+    Wire.begin(11, 12);
     lcd.init();
     lcd.backlight();
     lcd.clear();
     lcd.setCursor(0, 0);
-    lcd.print(" Smart Farm ");
+    lcd.print(" SMART POMODORO "); // 16 ký tự
     lcd.setCursor(0, 1);
-    lcd.print(" Initializing ");
+    lcd.print(" Send START ->  "); // LCD chỉ có 16 ký tự mỗi dòng
 }
 
 void lcdShowSensors() {

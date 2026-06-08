@@ -27,6 +27,7 @@ mqttClient.on('connect', () => {
   console.log("🟢 Đã kết nối tới Adafruit IO MQTT Broker thành công!");
   // Đăng ký các feeds cảm biến và điều khiển thực tế từ ESP32 / Adafruit IO
   mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-temp`);
+  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-humi`);
   mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-light`);
   mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-led`);
 });
@@ -46,6 +47,14 @@ mqttClient.on('message', async (topic, message) => {
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       console.log(`🌡️  Cập nhật nhiệt độ thực tế vào Firestore: ${value}°C`);
+    } else if (topic.endsWith('bbc-humi')) {
+      const value = parseInt(payload);
+      if (isNaN(value)) return;
+      await sensorRef.set({
+        humidity: value,
+        timestamp: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      console.log(`💧 Cập nhật độ ẩm thực tế vào Firestore: ${value}%`);
     } else if (topic.endsWith('bbc-light')) {
       const value = parseInt(payload);
       if (isNaN(value)) return;
@@ -176,6 +185,34 @@ db.collection('settings').doc('pomodoro').onSnapshot(doc => {
 }, err => console.error("Lỗi nghe Pomodoro:", err));
 
 // --- LẮNG NGHE LỆNH THIẾT BỊ ---
+// Lắng nghe lệnh điều khiển Quạt từ Web
+const fanRef = db.collection('fan_commands');
+fanRef.onSnapshot((snapshot) => {
+  snapshot.docChanges().forEach((change) => {
+    if (change.type === 'added') {
+      const data = change.doc.data();
+      const status = data.status === 'on' ? '1' : '0';
+      // Quạt kết nối chân D9 (Thực tế là điều khiển qua logic ESP32)
+      // MQTT: bbc-fan (Nếu có, ở đây có thể publish nếu cần thiết cho phần mềm khác, nhưng ESP tự check)
+      console.log(`🌬️ [FIREBASE -> MQTT] Lệnh điều khiển Quạt: ${status}`);
+    }
+  });
+});
+
+// Lắng nghe lệnh Yêu cầu đo nhiệt độ ngay lập tức từ Web
+const sensorCmdRef = db.collection('sensor_commands');
+sensorCmdRef.onSnapshot((snapshot) => {
+  snapshot.docChanges().forEach((change) => {
+    if (change.type === 'added') {
+      const data = change.doc.data();
+      if (data.command === 'measure_now') {
+        mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-temp-req`, '1');
+        console.log('🌡️ [FIREBASE -> MQTT] Yêu cầu ESP32 đo nhiệt độ ngay lập tức!');
+      }
+    }
+  });
+});
+
 const listenToCommands = (collectionName, label) => {
   db.collection(collectionName)
     .orderBy('timestamp', 'desc')
@@ -193,6 +230,10 @@ const listenToCommands = (collectionName, label) => {
             const payload = cmd.status === 'on' ? '1' : '0';
             mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-led`, payload);
             console.log(`📤 [MQTT] Đã gửi lệnh Đèn: ${payload} tới feed bbc-led`);
+          } else if (collectionName.includes('fan')) {
+            const payload = cmd.status === 'on' ? '1' : '0';
+            mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-fan`, payload);
+            console.log(`📤 [MQTT] Đã gửi lệnh Quạt: ${payload} tới feed bbc-fan`);
           }
         }
       });
@@ -250,9 +291,18 @@ const runSystemLoop = async () => {
                            now.getMinutes().toString().padStart(2, '0');
     const sessionLogs = []; 
 
-    // 1. GIẢ LẬP DỮ LIỆU
-    const temp = Math.floor(Math.random() * 10) + 25; 
-    const hum = Math.floor(Math.random() * 20) + 60;
+    // 1. ĐỌC DỮ LIỆU THẬT TỪ FIREBASE (Do ESP32 cập nhật lên)
+    const sensorSnap = await db.collection('sensor_data').doc('current').get();
+    let temp = 25; // Giá trị mặc định nếu chưa có
+    let hum = 60;
+    if (sensorSnap.exists) {
+      const sensorData = sensorSnap.data();
+      if (sensorData.temperature !== undefined) temp = sensorData.temperature;
+      if (sensorData.humidity !== undefined) hum = sensorData.humidity;
+    }
+
+    // 1. GIẢ LẬP DỮ LIỆU CỬA (Vì hệ thống phần cứng không gửi trạng thái cửa)
+    // Tạm thời tắt giả lập Nhiệt độ và Độ ẩm vì đã có DHT11 thật từ ESP32 gửi lên
     const doorDistance = Math.random() > 0.8 ? 50 : 5; 
     const currentDoorStatus = doorDistance > 15 ? 'open' : 'closed';
 
@@ -291,31 +341,11 @@ const runSystemLoop = async () => {
       lastNotifyDoorStatus = currentDoorStatus;
     }
 
-    // 3. LOGIC NHIỆT ĐỘ 
-    const dynamicThreshold = currentSettings.tempThreshold || 30;
+    // 3. LOGIC NHIỆT ĐỘ (Tạm thời vô hiệu hóa phần Auto cảnh báo nhiệt độ ảo, hoặc có thể đọc từ DB ra)
+    // Vì nhiệt độ thật được cập nhật qua MQTT ở phần trên, ta sẽ không ghi đè giá trị ngẫu nhiên vào DB nữa.
 
-    if (temp > dynamicThreshold && lastNotifyTempStatus === 'normal') {
-      await db.collection('notifications').add({
-        title: 'tempAlert',
-        message: 'tempExceeded',
-        type: 'temperature',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        read: false,
-        timestamp: admin.firestore.FieldValue.serverTimestamp()
-      });
-      lastNotifyTempStatus = 'alert';
-      sessionLogs.push(`🔥 [ALERT] Vượt ngưỡng ${dynamicThreshold}°C! (Hiện tại: ${temp}°C)`);
-    } else if (temp <= dynamicThreshold && lastNotifyTempStatus === 'alert') {
-      lastNotifyTempStatus = 'normal';
-      sessionLogs.push(`✅ [SYSTEM] Nhiệt độ đã hạ dưới ngưỡng ${dynamicThreshold}°C`);
-    }
-
-    // 4. CẬP NHẬT SENSOR DATA (Sử dụng merge để giữ lại trường light do ESP32 cập nhật)
-    await db.collection('sensor_data').doc('current').set({
-      temperature: temp,
-      humidity: hum,
-      timestamp: admin.firestore.FieldValue.serverTimestamp()
-    }, { merge: true });
+    // 4. CẬP NHẬT SENSOR DATA
+    // Đã xóa phần ghi đè temperature và humidity ảo vào Database để giữ lại giá trị thật từ ESP32.
 
     // 5. LOGIC AUTO FAN 
     if (currentSettings.fanMode === 'auto') {

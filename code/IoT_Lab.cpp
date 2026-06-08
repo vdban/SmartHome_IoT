@@ -13,18 +13,17 @@
  */
 
 #include <Arduino.h>
-#include "wifi_setup.h"
-#include "sensors.h"
-#include "actuators.h"
-#include "lcd.h"
-#include "phone_dock.h"
-#include "firebase.h"
-#include "pomodoro.h"
+#include "network/wifi_setup.h"
+#include "sensors/sensors.h"
+#include "actuators/actuators.h"
+#include "pomodoro/lcd.h"
+#include "phone_dock/phone_dock.h"
+#include "network/firebase.h"
+#include "pomodoro/pomodoro.h"
 
 // =========================================================================
 // CẤU HÌNH PHƯƠNG THỨC HOẠT ĐỘNG
 // Mở comment dòng dưới đây nếu muốn chạy ONLINE (Tự kết nối Wi-Fi và đồng bộ Firebase)
-// Đóng comment dòng dưới đây nếu muốn chạy OFFLINE (Chạy độc lập offline, không cần Wi-Fi)
 // =========================================================================
 //#define USE_WIFI_AND_FIREBASE
 
@@ -99,10 +98,26 @@ void setup() {
 #endif
 
     Serial.println("[MAIN] Hệ thống đã thiết lập và hoạt động sẵn sàng!\n");
+    
+    // Giữ màn hình khởi động thêm 2 giây để người dùng kịp đọc chữ "SMART POMODORO"
+    delay(2000);
 }
 
 void loop() {
     unsigned long now = millis();
+
+    // Lắng nghe lệnh từ Serial (Vì đã tắt Wi-Fi, dùng cách này để test Pomodoro)
+    if (Serial.available()) {
+        String cmd = Serial.readStringUntil('\n');
+        cmd.trim();
+        if (cmd == "START") {
+            Serial.println("[MAIN] Nhận lệnh START từ Serial. Bắt đầu Pomodoro!");
+            pomodoroStart();
+        } else if (cmd == "STOP") {
+            Serial.println("[MAIN] Nhận lệnh STOP từ Serial. Dừng Pomodoro!");
+            pomodoroStop();
+        }
+    }
 
     // ==========================================
     // 1. THU THẬP DỮ LIỆU CẢM BIẾN (Mỗi 2 giây)

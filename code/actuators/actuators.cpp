@@ -1,6 +1,6 @@
 #include "actuators.h"
-#include "firebase.h"
-#include "sensors.h"
+#include "../network/firebase.h"
+#include "../sensors/sensors.h"
 #include <Arduino.h>
 #include <time.h>
 

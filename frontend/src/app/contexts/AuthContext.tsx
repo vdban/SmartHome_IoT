@@ -6,7 +6,11 @@ import {
   GoogleAuthProvider, 
   GithubAuthProvider, 
   signOut,
-  User
+  User,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updatePassword as firebaseUpdatePassword,
+  deleteUser
 } from 'firebase/auth';
 
 interface AuthContextType {
@@ -14,6 +18,10 @@ interface AuthContextType {
   loading: boolean;
   loginWithGoogle: () => Promise<void>;
   loginWithGithub: () => Promise<void>;
+  loginWithEmail: (email: string, pass: string) => Promise<void>;
+  registerWithEmail: (email: string, pass: string) => Promise<void>;
+  updatePassword: (newPass: string) => Promise<void>;
+  deleteAccount: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -42,12 +50,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signInWithPopup(auth, provider);
   };
 
+  const loginWithEmail = async (email: string, pass: string) => {
+    await signInWithEmailAndPassword(auth, email, pass);
+  };
+
+  const registerWithEmail = async (email: string, pass: string) => {
+    await createUserWithEmailAndPassword(auth, email, pass);
+    await signOut(auth);
+  };
+
+  const updatePassword = async (newPass: string) => {
+    if (auth.currentUser) {
+      await firebaseUpdatePassword(auth.currentUser, newPass);
+    } else {
+      throw new Error("No user logged in");
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (auth.currentUser) {
+      await deleteUser(auth.currentUser);
+    } else {
+      throw new Error("No user logged in");
+    }
+  };
+
   const logout = async () => {
     await signOut(auth);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, loginWithGoogle, loginWithGithub, logout }}>
+    <AuthContext.Provider value={{ 
+      user, loading, 
+      loginWithGoogle, loginWithGithub, 
+      loginWithEmail, registerWithEmail,
+      updatePassword, deleteAccount,
+      logout 
+    }}>
       {!loading && children}
     </AuthContext.Provider>
   );
