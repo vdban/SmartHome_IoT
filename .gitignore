@@ -28,3 +28,6 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# ESP32 Secrets
+code/secrets.h
