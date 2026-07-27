@@ -11,7 +11,7 @@
 
 
 // --- 2. Cấu hình Adafruit IO ---
-#define SECRET_AIO_USERNAME "vuducbinhan08052005"
+#define SECRET_AIO_USERNAME 
 #define SECRET_AIO_KEY      
 
 
