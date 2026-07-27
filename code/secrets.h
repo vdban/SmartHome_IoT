@@ -9,11 +9,11 @@
 #define SECRET_WLAN_SSID "BinhAn"
 #define SECRET_WLAN_PASS "P80V81A05"
 
-/*
+
 // --- 2. Cấu hình Adafruit IO ---
 #define SECRET_AIO_USERNAME "vuducbinhan08052005"
-#define SECRET_AIO_KEY      "aio_sKnV79CWZmRSlUEkLD60WadZbQqT"
-*/
+#define SECRET_AIO_KEY      
+
 
 // --- 3. Cấu hình Firebase ---
 #define SECRET_FIREBASE_API_KEY "AIzaSyCmMK-cFBZ_r6pwA2WkvwRDMv7qT8jcdgE"
