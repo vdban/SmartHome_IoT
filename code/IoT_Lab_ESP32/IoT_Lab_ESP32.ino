@@ -9,9 +9,9 @@
  * độ lên MQTT.
  */
 
-#include "Adafruit_MQTT.h"
-#include "Adafruit_MQTT_Client.h"
-#include <LiquidCrystal_I2C.h>
+#include <WiFiClientSecure.h>
+#include "PubSubClient.h"
+#include "LiquidCrystal_I2C.h"
 #include <WiFi.h>
 #include <Wire.h>
 
@@ -26,7 +26,7 @@
 #define PIN_GREEN_LED 21
 
 // --- CẤU HÌNH CẢM BIẾN NHIỆT ĐỘ DHT11 ---
-#include <DHT.h>
+#include "DHT.h"
 // Lỗ cắm số 5 trên dãy Header của Yolo UNO chính là GPIO 8
 #define PIN_DHT 8
 #define DHTTYPE DHT11
@@ -54,6 +54,7 @@ void setupServo() {
   ledcAttach(servoPin, 50, 14); // 50 Hz, 14-bit resolution (ESP32 Core 3.x)
   setServoAngle(90);
 }
+
 
 // =========================================================================
 // CẤU HÌNH PHƯƠNG THỨC HOẠT ĐỘNG
@@ -104,42 +105,22 @@ void lcdShowPomodoro(int minLeft, int secLeft, const String& state) {
 #define WLAN_SSID SECRET_WLAN_SSID // Tên Wi-Fi của bạn
 #define WLAN_PASS SECRET_WLAN_PASS // Mật khẩu Wi-Fi của bạn
 
-// --- CẤU HÌNH ADAFRUIT IO ---
-#define AIO_SERVER "io.adafruit.com"
-#define AIO_SERVERPORT 1883 // Cổng MQTT không mã hóa để tối ưu hóa bộ nhớ
-#define AIO_USERNAME SECRET_AIO_USERNAME
-#define AIO_KEY      SECRET_AIO_KEY // Khóa AIO Key thực tế của bạn
+// --- KHỞI TẠO ĐỐI TƯỢNG HỆ THỐNG AWS IoT ---
+WiFiClientSecure net;
+PubSubClient mqtt(net);
 
-// --- KHỞI TẠO ĐỐI TƯỢNG HỆ THỐNG ---
-WiFiClient client;
-Adafruit_MQTT_Client mqtt(&client, AIO_SERVER, AIO_SERVERPORT, AIO_USERNAME,
-                          AIO_KEY);
+// Các Topics MQTT:
+#define TOPIC_POMO_CONTROL "device/pomodoro-control"
+#define TOPIC_LED          "device/bbc-led"
+#define TOPIC_TEMP_REQ     "device/bbc-temp-req"
+#define TOPIC_FAN          "device/bbc-fan"
+#define TOPIC_POMO_STATUS  "device/pomodoro-status"
+#define TOPIC_TEMP         "device/bbc-temp"
+#define TOPIC_HUMI         "device/bbc-humi"
+#define TOPIC_LIGHT        "device/bbc-light"
 
-// Các Feeds MQTT:
-// 1. Nhận lệnh từ Dashboard xuống: pomodoro-control
-Adafruit_MQTT_Subscribe pomoControlSub =
-    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/pomodoro-control");
-// Nhận lệnh bật/tắt đèn từ Dashboard: bbc-led
-Adafruit_MQTT_Subscribe lightSub =
-    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-led");
-// Nhận lệnh yêu cầu đo nhiệt độ ngay lập tức: bbc-temp-req
-Adafruit_MQTT_Subscribe tempReqSub =
-    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-temp-req");
-// Nhận lệnh bật/tắt quạt từ Dashboard: bbc-fan
-Adafruit_MQTT_Subscribe fanSub =
-    Adafruit_MQTT_Subscribe(&mqtt, AIO_USERNAME "/feeds/bbc-fan");
-// 2. Gửi trạng thái đếm ngược lên Dashboard: pomodoro-status
-Adafruit_MQTT_Publish pomoStatusPub =
-    Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/pomodoro-status");
-// 3. Gửi nhiệt độ thực tế từ DHT11: bbc-temp
-Adafruit_MQTT_Publish tempPub =
-    Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-temp");
-// Gửi độ ẩm thực tế từ DHT11: bbc-humi
-Adafruit_MQTT_Publish humPub =
-    Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-humi");
-// 4. Gửi cường độ ánh sáng từ cảm biến LDR: bbc-light
-Adafruit_MQTT_Publish lightPub =
-    Adafruit_MQTT_Publish(&mqtt, AIO_USERNAME "/feeds/bbc-light");
+// Khai báo hàm callback xử lý tin nhắn MQTT
+void messageHandler(char* topic, byte* payload, unsigned int length);
 #endif
 
 // Biến điều khiển gửi nhiệt độ ngẫu nhiên và LDR
@@ -150,10 +131,10 @@ unsigned long lastLdrUpdate = 0;
 // Hàm kết nối MQTT Broker
 void MQTT_connect();
 
-// Callback của Pomodoro gửi thông báo trạng thái lên Adafruit IO
+// Callback của Pomodoro gửi thông báo trạng thái lên AWS IoT
 void publishStatus(const String &statusStr) {
   Serial.println("[MQTT] Gửi trạng thái: " + statusStr);
-  pomoStatusPub.publish(statusStr.c_str());
+  mqtt.publish(TOPIC_POMO_STATUS, statusStr.c_str());
 }
 #else
 // Bỏ qua gửi MQTT khi offline
@@ -204,11 +185,14 @@ void setup() {
   Serial.print("IP Address: ");
   Serial.println(WiFi.localIP());
 
-  // 3. Subscribe vào các feed điều khiển
-  mqtt.subscribe(&pomoControlSub);
-  mqtt.subscribe(&lightSub);
-  mqtt.subscribe(&tempReqSub);
-  mqtt.subscribe(&fanSub);
+  // 3. Cấu hình chứng chỉ AWS IoT Core
+  net.setCACert(AWS_CA);
+  net.setCertificate(AWS_CERT);
+  net.setPrivateKey(AWS_KEY);
+  
+  // Cấu hình MQTT Broker
+  mqtt.setServer(AWS_ENDPOINT, 8883);
+  mqtt.setCallback(messageHandler);
 #else
   Serial.println("CHẾ ĐỘ OFFLINE: Đã bỏ qua kết nối Wi-Fi & MQTT!");
 #endif
@@ -225,54 +209,8 @@ void loop() {
   // Đảm bảo kết nối MQTT ổn định
   MQTT_connect();
 
-  // 1. Đọc và xử lý lệnh nhận từ MQTT Broker (non-blocking)
-  Adafruit_MQTT_Subscribe *subscription;
-  while ((subscription = mqtt.readSubscription(50))) {
-    if (subscription == &pomoControlSub) {
-      String payload = (char *)pomoControlSub.lastread;
-      payload.trim();
-      Serial.println("--> Nhận lệnh Pomodoro từ Adafruit IO: " + payload);
-
-      // Xử lý lệnh qua PomodoroTimer
-      pomodoroTimer.handleCommand(payload);
-    } else if (subscription == &lightSub) {
-      String payload = (char *)lightSub.lastread;
-      payload.trim();
-      Serial.println("--> Nhận lệnh Đèn từ Adafruit IO: " + payload);
-
-      if (payload == "1") {
-        digitalWrite(PIN_GREEN_LED, HIGH);
-        Serial.println("💡 BAT DEN XANH LA");
-      } else if (payload == "0") {
-        digitalWrite(PIN_GREEN_LED, LOW);
-        Serial.println("💡 TAT DEN XANH LA");
-      }
-    } else if (subscription == &tempReqSub) {
-      Serial.println("--> Nhận lệnh Yêu cầu đo nhiệt độ/độ ẩm ngay lập tức!");
-      float t = dht.readTemperature();
-      float h = dht.readHumidity();
-      if (!isnan(t) && !isnan(h)) {
-        int tempVal = (int)t;
-        int humVal = (int)h;
-        Serial.printf("Cập nhật tức thời - Nhiệt độ: %d°C | Độ ẩm: %d%%\n", tempVal, humVal);
-        tempPub.publish((int32_t)tempVal);
-        humPub.publish((int32_t)humVal);
-      } else {
-        Serial.println("Lỗi: Không đọc được dữ liệu từ DHT11!");
-      }
-    } else if (subscription == &fanSub) {
-      String payload = (char *)fanSub.lastread;
-      payload.trim();
-      Serial.println("--> Nhận lệnh Quạt từ Adafruit IO: " + payload);
-      if (payload == "1") {
-        isFanOn = true;
-        Serial.println("🌀 BAT QUAT");
-      } else if (payload == "0") {
-        isFanOn = false;
-        Serial.println("🌀 TAT QUAT");
-      }
-    }
-  }
+  // 1. Giữ kết nối và đọc lệnh MQTT (non-blocking)
+  mqtt.loop();
 #endif
 
   // 2. Chạy đếm giờ Pomodoro liên tục
@@ -304,8 +242,8 @@ void loop() {
       int tempVal = (int)t; // Làm tròn để gửi lên Dashboard
       int humVal = (int)h;
       Serial.printf("Cập nhật định kỳ - Nhiệt độ: %d°C | Độ ẩm: %d%%\n", tempVal, humVal);
-      tempPub.publish((int32_t)tempVal);
-      humPub.publish((int32_t)humVal);
+      mqtt.publish(TOPIC_TEMP, String(tempVal).c_str());
+      mqtt.publish(TOPIC_HUMI, String(humVal).c_str());
     } else {
       Serial.println("Lỗi: Không đọc được dữ liệu từ DHT11!");
     }
@@ -317,7 +255,7 @@ void loop() {
     int ldrRaw = analogRead(PIN_LDR);
     int lightPercent = map(ldrRaw, 0, 4095, 0, 100);
     Serial.printf("LDR Raw: %d | Cuong do sang: %d%%\n", ldrRaw, lightPercent);
-    lightPub.publish((int32_t)lightPercent);
+    mqtt.publish(TOPIC_LIGHT, String(lightPercent).c_str());
     lastLdrUpdate = currentMillis;
   }
 #endif
@@ -326,19 +264,64 @@ void loop() {
 }
 
 #ifdef USE_WIFI_AND_MQTT
+// Hàm callback xử lý tin nhắn MQTT
+void messageHandler(char* topic, byte* payload, unsigned int length) {
+  String message = "";
+  for (int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  message.trim();
+  String top = String(topic);
+
+  if (top == TOPIC_POMO_CONTROL) {
+    Serial.println("--> Nhận lệnh Pomodoro từ AWS: " + message);
+    pomodoroTimer.handleCommand(message);
+  } else if (top == TOPIC_LED) {
+    Serial.println("--> Nhận lệnh Đèn từ AWS: " + message);
+    if (message == "1") {
+      digitalWrite(PIN_GREEN_LED, HIGH);
+      Serial.println("💡 BAT DEN XANH LA");
+    } else if (message == "0") {
+      digitalWrite(PIN_GREEN_LED, LOW);
+      Serial.println("💡 TAT DEN XANH LA");
+    }
+  } else if (top == TOPIC_TEMP_REQ) {
+    Serial.println("--> Nhận lệnh Yêu cầu đo nhiệt độ/độ ẩm ngay lập tức!");
+    float t = dht.readTemperature();
+    float h = dht.readHumidity();
+    if (!isnan(t) && !isnan(h)) {
+      int tempVal = (int)t;
+      int humVal = (int)h;
+      Serial.printf("Cập nhật tức thời - Nhiệt độ: %d°C | Độ ẩm: %d%%\n", tempVal, humVal);
+      mqtt.publish(TOPIC_TEMP, String(tempVal).c_str());
+      mqtt.publish(TOPIC_HUMI, String(humVal).c_str());
+    } else {
+      Serial.println("Lỗi: Không đọc được dữ liệu từ DHT11!");
+    }
+  } else if (top == TOPIC_FAN) {
+    Serial.println("--> Nhận lệnh Quạt từ AWS: " + message);
+    if (message == "1") {
+      isFanOn = true;
+      Serial.println("🌀 BAT QUAT");
+    } else if (message == "0") {
+      isFanOn = false;
+      Serial.println("🌀 TAT QUAT");
+    }
+  }
+}
+
 // Hàm kết nối MQTT và tự động kết nối lại
 void MQTT_connect() {
-  int8_t ret;
   if (mqtt.connected()) {
     return;
   }
 
-  Serial.print("Connecting to MQTT... ");
+  Serial.println("Dang ket noi AWS IoT Core...");
   uint8_t retries = 3;
-  while ((ret = mqtt.connect()) != 0) {
-    Serial.println(mqtt.connectErrorString(ret));
-    Serial.println("Thử lại kết nối MQTT sau 5 giây...");
-    mqtt.disconnect();
+  while (!mqtt.connect(CLIENT_ID)) {
+    Serial.print("Thất bại, mã lỗi=");
+    Serial.print(mqtt.state());
+    Serial.println(". Thử lại kết nối MQTT sau 5 giây...");
     delay(5000);
     retries--;
     if (retries == 0) {
@@ -348,6 +331,12 @@ void MQTT_connect() {
       ESP.restart();
     }
   }
-  Serial.println("MQTT Connected!");
+  Serial.println("AWS IoT Connected!");
+  
+  // Đăng ký lại các Topics sau khi kết nối thành công
+  mqtt.subscribe(TOPIC_POMO_CONTROL);
+  mqtt.subscribe(TOPIC_LED);
+  mqtt.subscribe(TOPIC_TEMP_REQ);
+  mqtt.subscribe(TOPIC_FAN);
 }
 #endif

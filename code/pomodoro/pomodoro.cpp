@@ -96,6 +96,9 @@ void PomodoroTimer::init(PublishCallback pubCb, HardwareCallback hwCb) {
     _lastPublishTime = 0;
     _focusDurationMinutes = 1; // 1 phút mặc định để kiểm tra giống pomodoro.py
     
+    _isPaused = false;
+    _pausedTimeLeft = 0;
+
     _publishCallback = pubCb;
     _hardwareCallback = hwCb;
 }
@@ -157,16 +160,45 @@ void PomodoroTimer::handleCommand(const String& payload) {
     else if (payload == "RESET") {
         _setState(STATE_IDLE);
         _focusCycles = 0;
+        _isPaused = false;
         if (_publishCallback) {
             _publishCallback("ĐÃ RESET");
         }
         Serial.println("*** ĐÃ RESET VỀ CHẾ ĐỘ CHỜ ***");
+    }
+    // 4. Nhận lệnh PAUSE
+    else if (payload == "PAUSE" && _currentState != STATE_IDLE && !_isPaused) {
+        _isPaused = true;
+        unsigned long currentTime = millis() / 1000;
+        unsigned long elapsed = currentTime - _startTime;
+        _pausedTimeLeft = (_duration > elapsed) ? (_duration - elapsed) : 0;
+        
+        if (_hardwareCallback) {
+            _hardwareCallback("PAUSED", " --:-- ");
+        }
+        if (_publishCallback) {
+            _publishCallback("ĐÃ TẠM DỪNG");
+        }
+        Serial.println("*** ĐÃ TẠM DỪNG ***");
+    }
+    // 5. Nhận lệnh RESUME
+    else if (payload == "RESUME" && _currentState != STATE_IDLE && _isPaused) {
+        _isPaused = false;
+        _startTime = (millis() / 1000) - (_duration - _pausedTimeLeft);
+        
+        if (_publishCallback) {
+            _publishCallback("ĐÃ TIẾP TỤC");
+        }
+        Serial.println("*** ĐÃ TIẾP TỤC ***");
     }
 }
 
 void PomodoroTimer::update() {
     if (_currentState == STATE_IDLE) {
         return; // Đang ở trạng thái chờ, không làm gì cả
+    }
+    if (_isPaused) {
+        return; // Đang tạm dừng, không cập nhật đếm ngược
     }
 
     unsigned long currentTime = millis() / 1000;
@@ -256,11 +288,16 @@ void PomodoroTimer::getTimeLeft(int &mins, int &secs) const {
         secs = 0;
         return;
     }
-    unsigned long currentTime = millis() / 1000;
-    unsigned long elapsed = currentTime - _startTime;
-    long timeLeft = (long)_duration - (long)elapsed;
-    if (timeLeft < 0) {
-        timeLeft = 0;
+    long timeLeft;
+    if (_isPaused) {
+        timeLeft = _pausedTimeLeft;
+    } else {
+        unsigned long currentTime = millis() / 1000;
+        unsigned long elapsed = currentTime - _startTime;
+        timeLeft = (long)_duration - (long)elapsed;
+        if (timeLeft < 0) {
+            timeLeft = 0;
+        }
     }
     mins = timeLeft / 60;
     secs = timeLeft % 60;

@@ -12,24 +12,25 @@ const db = admin.firestore();
 const rtdb = admin.database();
 console.log("🚀 Firebase Admin & Realtime Database đã sẵn sàng!");
 
-// --- CẤU HÌNH ADAFRUIT IO MQTT CENTRAL ---
-const AIO_USERNAME = process.env.AIO_USERNAME || "vuducbinhan08052005";
-const AIO_KEY = process.env.AIO_KEY || "YOUR_ADAFRUIT_IO_KEY";
-const FEED_CONTROL = "pomodoro-control";
+// --- CẤU HÌNH AWS IOT CORE MQTT CENTRAL ---
+const awsIot = require('aws-iot-device-sdk');
+const path = require('path');
 
-const mqttClient = mqtt.connect("mqtts://io.adafruit.com", {
-  username: AIO_USERNAME,
-  password: AIO_KEY,
-  port: 8883
+const mqttClient = awsIot.device({
+  keyPath: path.join(__dirname, 'certs', 'private.pem.key'),
+  certPath: path.join(__dirname, 'certs', 'device.pem.crt'),
+  caPath: path.join(__dirname, 'certs', 'root-CA.crt'),
+  clientId: 'YoloHomeBackend',
+  host: 'a13aqcje9en9pq-ats.iot.us-east-1.amazonaws.com'
 });
 
 mqttClient.on('connect', () => {
-  console.log("🟢 Đã kết nối tới Adafruit IO MQTT Broker thành công!");
-  // Đăng ký các feeds cảm biến và điều khiển thực tế từ ESP32 / Adafruit IO
-  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-temp`);
-  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-humi`);
-  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-light`);
-  mqttClient.subscribe(`${AIO_USERNAME}/feeds/bbc-led`);
+  console.log("🟢 Đã kết nối tới AWS IoT Core MQTT Broker thành công!");
+  // Đăng ký các feeds cảm biến và điều khiển thực tế từ ESP32
+  mqttClient.subscribe(`device/bbc-temp`);
+  mqttClient.subscribe(`device/bbc-humi`);
+  mqttClient.subscribe(`device/bbc-light`);
+  mqttClient.subscribe(`device/bbc-led`);
 });
 
 mqttClient.on('message', async (topic, message) => {
@@ -81,9 +82,9 @@ mqttClient.on('message', async (topic, message) => {
         await db.collection('light_commands').add({
           status: statusStr,
           timestamp: admin.firestore.FieldValue.serverTimestamp(),
-          note: "Synced from Adafruit IO"
+          note: "Synced from AWS IoT"
         });
-        console.log(`💡 Đồng bộ trạng thái Đèn từ Adafruit IO: ${statusStr.toUpperCase()}`);
+        console.log(`💡 Đồng bộ trạng thái Đèn từ AWS IoT: ${statusStr.toUpperCase()}`);
       }
     }
   } catch (err) {
@@ -92,7 +93,7 @@ mqttClient.on('message', async (topic, message) => {
 });
 
 mqttClient.on('error', (err) => {
-  console.error("❌ Lỗi kết nối Adafruit IO MQTT:", err);
+  console.error("❌ Lỗi kết nối AWS IoT MQTT:", err);
 });
 
 
@@ -136,48 +137,72 @@ db.collection('settings').doc('devices').onSnapshot(doc => {
 }, err => console.error("Lỗi nghe settings:", err));
 
 // --- LẮNG NGHE POMODORO ---
-let lastPomoSignal = null;
+let lastPomoAction = null;
 db.collection('settings').doc('pomodoro').onSnapshot(doc => {
   if (doc.exists) {
     const data = doc.data();
-    console.log("🔥 [onSnapshot Pomodoro] data:", JSON.stringify(data), "Date.now():", Date.now(), "endTime - Date.now():", data.endTime ? data.endTime - Date.now() : 'N/A');
-    let currentSignal = 2; 
-
-    if (data.isRunning && data.endTime && (data.endTime - Date.now() > 0)) {
-      currentSignal = (data.type === 'focus') ? 1 : 0;
+    console.log("🔥 [onSnapshot Pomodoro] data:", JSON.stringify(data), "Date.now():", Date.now());
+    
+    let currentAction = "RESET";
+    if (data.isRunning) {
+      if (data.endTime && data.endTime > Date.now()) {
+        currentAction = data.type === 'focus' ? "START_FOCUS" : "START_BREAK";
+      } else {
+        currentAction = "RESET";
+      }
+    } else {
+      if (data.endTime) {
+        currentAction = "PAUSE";
+      } else {
+        currentAction = "RESET";
+      }
     }
 
-    if (currentSignal !== lastPomoSignal) {
-      console.log(`📡 [IoT POMODORO] Gửi tín hiệu mới: ${currentSignal}`);
-      lastPomoSignal = currentSignal;
+    if (currentAction !== lastPomoAction) {
+      console.log(`📡 [IoT POMODORO] Hành động mới: ${currentAction} (Trước đó: ${lastPomoAction})`);
+      
+      let payload = "RESET";
+      let rtdbCmd = "stop";
 
-      // 1. Đồng bộ lên Firebase Realtime Database để ESP32 (IoT_Lab.cpp) nhận lệnh
+      if (currentAction === "START_FOCUS") {
+        if (lastPomoAction === "PAUSE") {
+          payload = "RESUME";
+        } else {
+          payload = `START:${data.duration || 25}`;
+        }
+        rtdbCmd = "start";
+      } else if (currentAction === "START_BREAK") {
+        if (lastPomoAction === "PAUSE") {
+          payload = "RESUME";
+        } else {
+          payload = `START:${data.duration || 5}`;
+        }
+        rtdbCmd = "start";
+      } else if (currentAction === "PAUSE") {
+        payload = "PAUSE";
+        rtdbCmd = "pause";
+      } else {
+        payload = "RESET";
+        rtdbCmd = "stop";
+      }
+
+      lastPomoAction = currentAction;
+
+      // 1. Đồng bộ lên Firebase Realtime Database
       try {
         const rtdbRef = rtdb.ref('yolo_home/actuators');
-        if (currentSignal === 1 || currentSignal === 0) {
-          rtdbRef.update({ pomodoroCmd: "start" });
-          console.log("📤 [RTDB] Đã gửi pomodoroCmd: 'start'");
-        } else {
-          rtdbRef.update({ pomodoroCmd: "stop" });
-          console.log("📤 [RTDB] Đã gửi pomodoroCmd: 'stop'");
-        }
+        rtdbRef.update({ pomodoroCmd: rtdbCmd });
+        console.log(`📤 [RTDB] Đã gửi pomodoroCmd: '${rtdbCmd}'`);
       } catch (rtdbErr) {
         console.error("❌ Lỗi ghi Realtime Database:", rtdbErr);
       }
 
-      // 2. Gửi tín hiệu tới Adafruit IO qua MQTT để Python/IoT_Lab_ESP32 nhận diện
-      let payload = "RESET";
-      if (currentSignal === 1) {
-        payload = `START:${data.duration || 25}`;
-      } else if (currentSignal === 0) {
-        payload = `START:${data.duration || 5}`;
-      }
-
-      mqttClient.publish(`${AIO_USERNAME}/feeds/${FEED_CONTROL}`, payload, { qos: 1 }, (err) => {
+      // 2. Gửi tín hiệu tới AWS IoT qua MQTT
+      mqttClient.publish(`device/pomodoro-control`, payload, { qos: 1 }, (err) => {
         if (err) {
-          console.error("❌ Lỗi gửi tin lên Adafruit IO:", err);
+          console.error("❌ Lỗi gửi tin lên AWS IoT:", err);
         } else {
-          console.log(`📤 Đã gửi payload: ${payload} tới feed ${FEED_CONTROL}`);
+          console.log(`📤 Đã gửi payload: ${payload} tới topic device/pomodoro-control`);
         }
       });
     }
@@ -192,8 +217,6 @@ fanRef.onSnapshot((snapshot) => {
     if (change.type === 'added') {
       const data = change.doc.data();
       const status = data.status === 'on' ? '1' : '0';
-      // Quạt kết nối chân D9 (Thực tế là điều khiển qua logic ESP32)
-      // MQTT: bbc-fan (Nếu có, ở đây có thể publish nếu cần thiết cho phần mềm khác, nhưng ESP tự check)
       console.log(`🌬️ [FIREBASE -> MQTT] Lệnh điều khiển Quạt: ${status}`);
     }
   });
@@ -206,7 +229,7 @@ sensorCmdRef.onSnapshot((snapshot) => {
     if (change.type === 'added') {
       const data = change.doc.data();
       if (data.command === 'measure_now') {
-        mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-temp-req`, '1');
+        mqttClient.publish(`device/bbc-temp-req`, '1');
         console.log('🌡️ [FIREBASE -> MQTT] Yêu cầu ESP32 đo nhiệt độ ngay lập tức!');
       }
     }
@@ -221,19 +244,17 @@ const listenToCommands = (collectionName, label) => {
       snapshot.docChanges().forEach(change => {
         if (change.type === 'added') {
           const cmd = change.doc.data();
-          const mode = collectionName.includes('fan') ? currentSettings.fanMode : currentSettings.lightMode;
           
           console.log(`🌀 [${label} COMMAND] Thực thi: ${cmd.status.toUpperCase()} (${cmd.note || 'Manual'})`);
           
-          // Gửi lệnh xuống Adafruit IO MQTT để ESP32 nhận (cả tự động lẫn thủ công)
           if (collectionName.includes('light')) {
             const payload = cmd.status === 'on' ? '1' : '0';
-            mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-led`, payload);
-            console.log(`📤 [MQTT] Đã gửi lệnh Đèn: ${payload} tới feed bbc-led`);
+            mqttClient.publish(`device/bbc-led`, payload);
+            console.log(`📤 [MQTT] Đã gửi lệnh Đèn: ${payload} tới topic device/bbc-led`);
           } else if (collectionName.includes('fan')) {
             const payload = cmd.status === 'on' ? '1' : '0';
-            mqttClient.publish(`${AIO_USERNAME}/feeds/bbc-fan`, payload);
-            console.log(`📤 [MQTT] Đã gửi lệnh Quạt: ${payload} tới feed bbc-fan`);
+            mqttClient.publish(`device/bbc-fan`, payload);
+            console.log(`📤 [MQTT] Đã gửi lệnh Quạt: ${payload} tới topic device/bbc-fan`);
           }
         }
       });
@@ -252,20 +273,16 @@ const checkSchedule = (nowStr, onTime, offTime) => {
 // --- LOGIC XỬ LÝ CỬA (SECURITY) ---
 let lastDoorStatus = 'closed';
 const updateDoorSecurity = async (distance) => {
-  // Ngưỡng: > 15cm được coi là cửa mở 
   const currentStatus = distance > 15 ? 'open' : 'closed';
 
-  // Xử lý khi trạng thái thay đổi để tránh spam database
   if (currentStatus !== lastDoorStatus) {
     console.log(`🛡️ [SECURITY] Cảnh báo: Cửa đang ${currentStatus === 'open' ? 'MỞ 🔴' : 'ĐÓNG 🟢'}`);
     
-    // Cập nhật trạng thái tức thời để Web hiển thị
     await db.collection('security').doc('door').set({
       status: currentStatus,
       lastChanged: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
 
-    // Ghi vào lịch sử sự kiện (Activity Log)
     await db.collection('door_events').add({
       event: currentStatus === 'open' ? 'Cửa bị mở' : 'Cửa đã đóng',
       status: currentStatus,
@@ -285,15 +302,13 @@ let lastNotifyTempStatus = 'normal';
 // --- VÒNG LẶP HỆ THỐNG ---
 const runSystemLoop = async () => {
   try {
-    // 1. LẤY THỜI GIAN CHUẨN VIỆT NAM 
     const now = new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Ho_Chi_Minh"}));
     const currentTimeStr = now.getHours().toString().padStart(2, '0') + ":" + 
                            now.getMinutes().toString().padStart(2, '0');
     const sessionLogs = []; 
 
-    // 1. ĐỌC DỮ LIỆU THẬT TỪ FIREBASE (Do ESP32 cập nhật lên)
     const sensorSnap = await db.collection('sensor_data').doc('current').get();
-    let temp = 25; // Giá trị mặc định nếu chưa có
+    let temp = 25; 
     let hum = 60;
     if (sensorSnap.exists) {
       const sensorData = sensorSnap.data();
@@ -301,16 +316,12 @@ const runSystemLoop = async () => {
       if (sensorData.humidity !== undefined) hum = sensorData.humidity;
     }
 
-    // 1. GIẢ LẬP DỮ LIỆU CỬA (Vì hệ thống phần cứng không gửi trạng thái cửa)
-    // Tạm thời tắt giả lập Nhiệt độ và Độ ẩm vì đã có DHT11 thật từ ESP32 gửi lên
     const doorDistance = Math.random() > 0.8 ? 50 : 5; 
     const currentDoorStatus = doorDistance > 15 ? 'open' : 'closed';
 
-    // 2. LOGIC ĐỒNG BỘ CỬA 
     if (currentDoorStatus !== lastNotifyDoorStatus) {
       const batch = db.batch();
       
-      // Tạo bản ghi cho tab Notification
       const notifyRef = db.collection('notifications').doc();
       batch.set(notifyRef, {
         title: currentDoorStatus === 'open' ? 'doorOpened' : 'doorClosed',
@@ -321,14 +332,12 @@ const runSystemLoop = async () => {
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       });
 
-      // Tạo bản ghi cho tab Security (door_events)
       const eventRef = db.collection('door_events').doc();
       batch.set(eventRef, {
         status: currentDoorStatus,
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       });
 
-      // Cập nhật trạng thái tức thời cho trang Security 
       const doorDocRef = db.collection('security').doc('door');
       batch.set(doorDocRef, {
         status: currentDoorStatus,
@@ -341,14 +350,8 @@ const runSystemLoop = async () => {
       lastNotifyDoorStatus = currentDoorStatus;
     }
 
-    // 3. LOGIC NHIỆT ĐỘ (Tạm thời vô hiệu hóa phần Auto cảnh báo nhiệt độ ảo, hoặc có thể đọc từ DB ra)
-    // Vì nhiệt độ thật được cập nhật qua MQTT ở phần trên, ta sẽ không ghi đè giá trị ngẫu nhiên vào DB nữa.
-
-    // 4. CẬP NHẬT SENSOR DATA
-    // Đã xóa phần ghi đè temperature và humidity ảo vào Database để giữ lại giá trị thật từ ESP32.
-
-    // 5. LOGIC AUTO FAN 
     if (currentSettings.fanMode === 'auto') {
+      const dynamicThreshold = currentSettings.tempThreshold || 30;
       const shouldBeOn = temp > dynamicThreshold;
       const newStatus = shouldBeOn ? 'on' : 'off';
       
@@ -363,13 +366,11 @@ const runSystemLoop = async () => {
       }
     }
 
-    // 6. LOGIC AUTO LIGHT (Bổ sung vào vòng lặp)
     if (currentSettings.lightMode === 'auto' && currentSettings.lightSchedule) {
       const { on, off } = currentSettings.lightSchedule;
       const shouldLightOn = checkSchedule(currentTimeStr, on, off);
       const newStatus = shouldLightOn ? 'on' : 'off';
 
-      // Chỉ thực hiện lệnh nếu trạng thái thay đổi để tránh spam Firebase
       if (newStatus !== lastAutoLightStatus) {
         await db.collection('light_commands').add({
           status: newStatus,
@@ -387,19 +388,19 @@ const runSystemLoop = async () => {
     console.log("   🏠 SMART HOME CENTRAL CONTROLLER      ");
     console.log(`   Time: ${new Date().toLocaleTimeString()}               `);
     console.log("=========================================");
+    console.log(`🚀 API Auth Server đang chạy tại port 5000`);
+    console.log("-----------------------------------------");
     console.log(`🌡️  TEMP:  ${temp}°C | 💧 HUM: ${hum}%`);
     console.log(`🚪 DOOR:  [ ${currentDoorStatus.toUpperCase()} ]`);
-    console.log("-----------------------------------------");
     console.log(`🌀 FAN:   MODE: ${((currentSettings && currentSettings.fanMode) || 'manual').toUpperCase()} | STATUS: ${lastAutoFanStatus || 'OFF'}`);
     console.log(`💡 LIGHT: MODE: ${((currentSettings && currentSettings.lightMode) || 'manual').toUpperCase()} | STATUS: ${lastAutoLightStatus || 'OFF'}`);
     
-    if (lastPomoSignal !== null) {
+    if (typeof lastPomoSignal !== 'undefined' && lastPomoSignal !== null) {
         const pStatus = lastPomoSignal === 1 ? "🔥 FOCUS" : (lastPomoSignal === 0 ? "☕ BREAK" : "💤 IDLE");
         console.log(`⏳ POMO:  ${pStatus}`);
     }
     console.log("=========================================");
     
-    // IN CÁC SỰ KIỆN PHÁT SINH TRONG PHIÊN NÀY
     if (sessionLogs.length > 0) {
         console.log("\n📝 [SỰ KIỆN MỚI]:");
         sessionLogs.forEach(log => console.log(log));
@@ -414,3 +415,182 @@ const runSystemLoop = async () => {
 
 setInterval(runSystemLoop, 20000);
 console.log("🌟 Backend Smart Home (Security Door Integrated) đã sẵn sàng!");
+
+// =========================================================================
+// --- TÍCH HỢP EXPRESS API BẢO MẬT: THÊM & XÓA TÀI KHOẢN (FIRESTORE VĨNH VIỄN) ---
+// =========================================================================
+const express = require('express');
+const cors = require('cors');
+const bcrypt = require('bcrypt');
+const { logToCloudWatch } = require('./logger');
+
+const app = express(); 
+app.use(express.json());
+app.use(cors());
+
+// --- 1. API ĐĂNG NHẬP ---
+app.post('/api/login', async (req, res) => {
+  const { username, password } = req.body;
+  const clientIp = req.ip || req.headers['x-forwarded-for'] || "127.0.0.1";
+
+  try {
+    const userSnap = await db.collection('users').doc(username).get();
+    
+    let user;
+    if (userSnap.exists) {
+      user = userSnap.data();
+    } else if (username === 'admin') {
+      user = {
+        username: "admin",
+        displayName: "Nguyễn Văn Admin",
+        role: "admin",
+        passwordHash: "$2b$10$wR28MvXb7d7iJ0v71e9UbuHjS1qR69oHh9P3i7hWJ5K.Wn4kE7WJ2" // admin123
+      };
+    } else {
+      await logToCloudWatch({
+        event: "LOGIN_FAILED",
+        username: username,
+        reason: "Tài khoản không tồn tại",
+        ip: clientIp,
+        timestamp: new Date().toISOString()
+      });
+      return res.status(400).json({ success: false, message: "Tài khoản hoặc mật khẩu không đúng!" });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.passwordHash);
+    if (!isMatch) {
+      await logToCloudWatch({
+        event: "LOGIN_FAILED",
+        username: username,
+        reason: "Sai mật khẩu",
+        ip: clientIp,
+        timestamp: new Date().toISOString()
+      });
+      return res.status(400).json({ success: false, message: "Tài khoản hoặc mật khẩu không đúng!" });
+    }
+
+    await logToCloudWatch({
+      event: "LOGIN_SUCCESS",
+      username: user.username,
+      role: user.role,
+      ip: clientIp,
+      timestamp: new Date().toISOString()
+    });
+
+    return res.json({
+      success: true,
+      user: { username: user.username, displayName: user.displayName, role: user.role }
+    });
+
+  } catch (dbError) {
+    console.error("❌ Lỗi Firestore khi Login:", dbError);
+    return res.status(500).json({ success: false, message: "Lỗi kết nối cơ sở dữ liệu." });
+  }
+});
+
+// --- 2. API THÊM TÀI KHOẢN MỚI (ADMIN & USER) ---
+app.post('/api/users/add', async (req, res) => {
+  const { username, password, displayName, role } = req.body;
+  const clientIp = req.ip || req.headers['x-forwarded-for'] || "127.0.0.1";
+
+  try {
+    if (!username || !password || !displayName || !role) {
+      return res.status(400).json({ success: false, message: "Vui lòng nhập đầy đủ thông tin!" });
+    }
+
+    const userSnap = await db.collection('users').doc(username).get();
+    if (userSnap.exists || username === 'admin') {
+      return res.status(400).json({ success: false, message: "Tên tài khoản này đã tồn tại!" });
+    }
+
+    const saltRounds = 10;
+    const passwordHash = await bcrypt.hash(password, saltRounds);
+
+    const newUserData = {
+      username,
+      displayName,
+      role: role === 'admin' ? 'admin' : 'user', // Nhận diện nút 'Thêm Admin' hay 'Thêm Người Dùng'
+      passwordHash,
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    };
+    
+    await db.collection('users').doc(username).set(newUserData);
+
+    await logToCloudWatch({
+      event: "USER_CREATED",
+      creator: "admin", 
+      targetUser: username,
+      targetRole: newUserData.role,
+      ip: clientIp,
+      timestamp: new Date().toISOString()
+    });
+
+    console.log(`💾 Đã thêm tài khoản: ${username} [${newUserData.role.toUpperCase()}]`);
+
+    return res.json({ 
+      success: true, 
+      message: `Đã thêm thành công tài khoản ${newUserData.role === 'admin' ? 'Admin' : 'Người dùng'}!`,
+      user: { username: newUserData.username, displayName: newUserData.displayName, role: newUserData.role }
+    });
+
+  } catch (error) {
+    console.error("❌ Lỗi khi thêm tài khoản vào Firestore:", error);
+    return res.status(500).json({ success: false, message: "Lỗi hệ thống cơ sở dữ liệu." });
+  }
+});
+
+// --- 3. API XÓA TÀI KHOẢN (KHI BẤM ICON THÙNG RÁC TRÊN FIGMA) ---
+app.delete('/api/users/delete/:username', async (req, res) => {
+  const { username } = req.params;
+  const clientIp = req.ip || req.headers['x-forwarded-for'] || "127.0.0.1";
+
+  try {
+    if (!username) {
+      return res.status(400).json({ success: false, message: "Thiếu tên tài khoản cần xóa!" });
+    }
+
+    // Không cho phép xóa tài khoản admin gốc để tránh mất quyền quản trị hệ thống
+    if (username === 'admin') {
+      return res.status(403).json({ success: false, message: "Không được phép xóa tài khoản Admin gốc!" });
+    }
+
+    const userRef = db.collection('users').doc(username);
+    const userSnap = await userRef.get();
+
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, message: "Tài khoản không tồn tại trên hệ thống!" });
+    }
+
+    const userData = userSnap.data();
+
+    // Thực hiện xóa vĩnh viễn khỏi Firestore
+    await userRef.delete();
+
+    // Đẩy log xóa tài khoản lên AWS CloudWatch để giám sát an ninh
+    await logToCloudWatch({
+      event: "USER_DELETED",
+      deletedBy: "admin",
+      targetUser: username,
+      targetRole: userData.role,
+      ip: clientIp,
+      timestamp: new Date().toISOString()
+    });
+
+    console.log(`🗑️ Đã xóa tài khoản khỏi Firestore: ${username} [${userData.role.toUpperCase()}]`);
+
+    return res.json({
+      success: true,
+      message: `Đã xóa tài khoản ${userData.role === 'admin' ? 'Admin' : 'Người dùng'} (${username}) thành công!`
+    });
+
+  } catch (error) {
+    console.error("❌ Lỗi khi xóa tài khoản trên Firestore:", error);
+    return res.status(500).json({ success: false, message: "Lỗi hệ thống khi thực hiện xóa." });
+  }
+});
+
+const API_PORT = process.env.PORT || 5000;
+app.listen(API_PORT, () => {
+  console.log("🌟 Toàn bộ hệ thống Smart Home và API Auth đám mây đã sẵn sàng hoạt động!");
+});
+// =========================================================================

@@ -1,27 +1,30 @@
-# Thư viện React
-node_modules/
-
-# Thư mục build sản phẩm cuối cùng
-/build
-/dist
-
-# Các file môi trường của React
-.env
-.env.local
-.env.development.local
-
-# Các file rác của hệ thống hoặc trình duyệt
-.DS_Store
-Thumbs.db
-
-# Python virtual environment
+﻿# Môi trường ảo Python
 .venv/
-.venv*
+__pycache__/
 
-# Firebase cache
-.firebase/
+# Node.js
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+FIGMA/node_modules/
 
-# Secrets and API Keys
-secrets.h
-**/secrets.h
+# Files chứa mật khẩu, key bảo mật (TUYỆT ĐỐI KHÔNG ĐƯỢC ĐẨY LÊN)
+.env
+backend/.env
+backend/serviceAccountKey.json
 
+# AWS IoT Certificates (Khóa bảo mật của thiết bị)
+backend/certs/device.pem.crt
+backend/certs/private.pem.key
+backend/certs/root-CA.crt
+backend/certs/*
+
+# Files build
+dist/
+build/
+.next/
+
+# IDE files
+.vscode/
+.idea/
+.DS_Store

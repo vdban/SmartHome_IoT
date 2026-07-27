@@ -60,6 +60,9 @@ private:
     unsigned long _lastPublishTime;       // Lưu thời điểm publish gần nhất
     int _focusDurationMinutes;            // Thời gian focus mặc định (phút)
 
+    bool _isPaused;                       // Trạng thái tạm dừng
+    unsigned long _pausedTimeLeft;        // Lưu số giây còn lại khi tạm dừng
+
     PublishCallback _publishCallback;
     HardwareCallback _hardwareCallback;
 };
