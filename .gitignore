@@ -30,4 +30,4 @@ build/
 .DS_Store
 
 # ESP32 Secrets
-code/secrets.h
+secrets.h
